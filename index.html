@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rom App</title>
+<style>
+body{margin:0 auto;max-width:600px;font-family:system-ui,sans-serif;background:#fff;color:#1f2547}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;position:sticky;top:0;background:#fff;box-shadow:0 2px 8px #0001}
+header b{font-size:26px;color:#4a2fd4}
+header button{width:44px;height:44px;border-radius:50%}
+.strip{background:#4a2fd4;color:#fff;text-align:center;padding:10px;font-size:14px}
+input,textarea,button{box-sizing:border-box;width:100%;padding:11px;margin:5px 0;border-radius:10px;border:1px solid #c9cbe8;font:inherit}
+button{background:#4a2fd4;color:#fff;border:0}
+main,#account{padding:0 16px}
+#hero{margin-top:14px;border-radius:18px;padding:60px 18px 18px;background:linear-gradient(135deg,#4a2fd4,#e0457b);color:#fff;font-size:26px;font-weight:700}
+#apps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding-bottom:30px}
+#apps p{display:none}
+#apps h3{font-size:14px;margin:6px 0;overflow-wrap:anywhere}
+.icon{aspect-ratio:1;border-radius:20px;display:grid;place-items:center;font-size:40px;color:#fff}
+#apps button{padding:7px;font-size:13px}
+[hidden]{display:none!important}
+#msg{color:#a32020;font-weight:600;padding:0 16px}
+</style>
+</head>
+<body>
+<header><b>Rom App</b><button id="me" aria-label="अकाउंट">👤</button></header>
+<div class="strip">जाँचे गए Android ऐप और गेम</div>
+<p id="msg" role="status"></p>
+<div id="account" hidden>
+<section id="auth">
+<h2>लॉगिन</h2>
+<input id="phone" type="tel" inputmode="numeric" placeholder="10 अंकों का मोबाइल नंबर">
+<input id="pass" type="password" placeholder="पासवर्ड (कम से कम 6 अक्षर)">
+<button id="login">लॉगिन करें</button>
+<button id="signup">नया अकाउंट बनाएँ</button>
+</section>
+<section id="form" hidden>
+<h2>अपना ऐप जमा करें</h2>
+<input id="name" maxlength="60" placeholder="ऐप या गेम का नाम">
+<textarea id="about" maxlength="500" placeholder="ऐप के बारे में"></textarea>
+<label>APK फ़ाइल (50 MB तक)<input id="apk" type="file" accept=".apk"></label>
+<button id="send">जाँच के लिए भेजें</button>
+<button id="logout">लॉगआउट</button>
+</section>
+<section id="admin" hidden><h2>जाँच बाकी</h2><div id="pending"></div></section>
+</div>
+<main>
+<input id="search" type="search" placeholder="ऐप या गेम खोजें">
+<div id="hero">नए ऐप और गेम</div>
+<h2>नए अपडेट</h2>
+<div id="apps"></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// यहाँ अपने Supabase की दो चीज़ें डालें (secret key कभी नहीं)
+const URL_ = "https://deodmgygvvevvlgvfrsa.supabase.co";
+const KEY  = "sb_publishable_GMp6m1w6qq_ibS1F1-tp8Q_ulqfnDO0";
+
+const $ = id => document.getElementById(id);
+const say = t => $("msg").textContent = t;
+let db, user;
+
+function creds(){
+  const p = $("phone").value.trim();
+  if(!/^[6-9]\d{9}$/.test(p)) return say("सही 10 अंकों का नंबर डालें");
+  return {email: p + "@romapp.app", password: $("pass").value};
+}
+async function auth(method){
+  const c = creds(); if(!c) return;
+  const {error} = await db.auth[method](c);
+  say(error ? "नहीं हो पाया: " + error.message : "");
+  if(!error) refresh();
+}
+async function download(path){
+  const {data,error} = await db.storage.from("apks").createSignedUrl(path, 60, {download:true});
+  if(error) return say("फ़ाइल नहीं खुली: " + error.message);
+  location.href = data.signedUrl;
+}
+function card(a, isPending){
+  const d = document.createElement("div"); d.className = "card";
+  const add = (tag, text, fn) => { const e = document.createElement(tag); e.textContent = text; if(fn) e.onclick = fn; d.append(e); };
+  add("div", [...a.name][0] || "?"); d.lastChild.className = "icon"; d.lastChild.style.background = `hsl(${a.id*67%360} 60% 48%)`;
+  add("h3", a.name); add("p", a.about);
+  add("button", "डाउनलोड", () => download(a.apk_path));
+  if(isPending) for(const [label, status] of [["मंज़ूर करें","approved"],["अस्वीकार करें","rejected"]])
+    add("button", label, async () => {
+      const {error} = await db.from("apps").update({status}).eq("id", a.id);
+      say(error ? error.message : "हो गया"); refresh();
+    });
+  return d;
+}
+async function list(status, box){
+  const {data,error} = await db.from("apps").select("*").eq("status", status).order("id", {ascending:false});
+  if(error) return say(error.message);
+  $(box).replaceChildren(...data.map(a => card(a, status === "pending")));
+  if(!data.length) $(box).textContent = "अभी कोई ऐप नहीं है";
+}
+async function refresh(){
+  user = (await db.auth.getSession()).data.session?.user;
+  $("auth").hidden = !!user; $("form").hidden = !user;
+  let isAdmin = false;
+  if(user) isAdmin = !!(await db.from("admins").select("user_id")).data?.length;
+  $("admin").hidden = !isAdmin;
+  if(isAdmin) list("pending", "pending");
+  list("approved", "apps");
+}
+$("me").onclick = () => $("account").hidden = !$("account").hidden;
+$("search").oninput = () => { const q = $("search").value.toLowerCase();
+  for(const c of $("apps").children) c.hidden = !c.textContent.toLowerCase().includes(q); };
+$("login").onclick = () => auth("signInWithPassword");
+$("signup").onclick = () => auth("signUp");
+$("logout").onclick = async () => { await db.auth.signOut(); refresh(); };
+$("send").onclick = async () => {
+  const f = $("apk").files[0], name = $("name").value.trim();
+  if(!name || !f) return say("नाम और APK दोनों डालें");
+  if(!f.name.toLowerCase().endsWith(".apk") || f.size > 50*1024*1024) return say("सिर्फ़ 50 MB तक की APK");
+  $("send").disabled = true; say("अपलोड हो रहा है…");
+  const path = user.id + "/" + Date.now() + ".apk";
+  let {error} = await db.storage.from("apks").upload(path, f, {contentType:"application/vnd.android.package-archive"});
+  if(!error) ({error} = await db.from("apps").insert({name, about:$("about").value.trim(), apk_path:path}));
+  say(error ? "नहीं हो पाया: " + error.message : "भेज दिया। मंज़ूरी के बाद दिखेगा।");
+  $("send").disabled = false;
+};
+
+if(URL_.startsWith("http")){ db = supabase.createClient(URL_, KEY); refresh(); }
+else say("पहले Project URL और key डालें");
+</script>
+</body>
+</html>
